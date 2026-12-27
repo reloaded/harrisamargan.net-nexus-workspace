@@ -1,0 +1,158 @@
+name: image
+
+# The image, for linux/amd64 and linux/arm64, on GitHub-hosted runners, which
+# are free in a public repository. NEVER use a self-hosted runner here: a pull
+# request from anyone would run its code on it.
+#
+# A pull request builds and checks the image on both architectures and
+# publishes nothing. A release publishes:
+#
+#   git push origin origin/main:refs/heads/release/1.2.3
+#
+# builds, checks and pushes ghcr.io/<this repository> as `1.2.3`, `1.2`,
+# `latest` and `sha-<full commit sha>`, puts the tag `v1.2.3` on the commit and
+# deletes the branch. If it fails, the branch stays: fix it in a pull request
+# into that branch, and bring the fix back to main.
+
+on:
+  pull_request:
+  push:
+    branches: ["release/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: build and check (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-latest}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build
+        run: docker build --tag workspace:check .
+      - name: Check
+        run: ./check.sh workspace:check
+
+  publish:
+    name: publish
+    needs: check
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write # the release tag, and deleting the release branch
+      packages: write
+    steps:
+      - name: Version from the branch name
+        id: v
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${REF_NAME#release/}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$REF_NAME' is not release/MAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          # Only a 404 means "not released yet": any other error (rate limit, 5xx) stops the run,
+          # or it could overwrite the images of a version released from another commit.
+          if existing="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" --jq .object.sha 2> gh-err.txt)"; then :
+          elif grep -q 'HTTP 404' gh-err.txt; then existing=""
+          else cat gh-err.txt >&2; echo "::error::could not look up tag v$version"; exit 1
+          fi
+          if [[ -n "$existing" && "$existing" != "$GITHUB_SHA" ]]; then
+            echo "::error::v$version is already released from another commit; cut a new release branch"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "minor=${version%.*}" >> "$GITHUB_OUTPUT"
+          echo "workspace image $version"
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-qemu-action@v4
+
+      - uses: docker/setup-buildx-action@v4
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=${{ steps.v.outputs.version }}
+            type=raw,value=${{ steps.v.outputs.minor }}
+            type=raw,value=latest
+            type=sha,format=long
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Tag the release
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # After the push, so the tag only ever names a commit whose image exists. Creating
+          # a ref that exists fails (422), so a tag made meanwhile on another commit fails the run.
+          if tagged="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" --jq .object.sha 2> gh-err.txt)"; then
+            [[ "$tagged" == "$GITHUB_SHA" ]] || { echo "::error::v$VERSION names $tagged, not $GITHUB_SHA"; exit 1; }
+          elif grep -q 'HTTP 404' gh-err.txt; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/v$VERSION" -f "sha=$GITHUB_SHA" --jq .ref
+          else
+            cat gh-err.txt >&2; exit 1
+          fi
+
+      - name: Delete the release branch
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Published and tagged: the branch has done its job. Deleted with a lease on the built
+          # commit, which the server checks as it applies the delete: a newer push waits behind
+          # this run and must not lose its branch. Not fatal if it cannot be removed.
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          if git -c http.extraheader="AUTHORIZATION: basic $auth" push \
+              --force-with-lease="refs/heads/$REF_NAME:$GITHUB_SHA" \
+              "https://github.com/$GITHUB_REPOSITORY" ":refs/heads/$REF_NAME"; then
+            echo "deleted $REF_NAME"
+          else
+            echo "::warning::$REF_NAME left in place: it moved on from the built commit, or the delete failed"
+          fi
+
+      - name: What was built
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          {
+            echo "digest: $DIGEST"
+            echo "${{ steps.meta.outputs.tags }}"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
