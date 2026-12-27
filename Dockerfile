@@ -91,10 +91,13 @@ RUN arch="$(dpkg --print-architecture)" \
 # ~/.local/bin first, so what a Workspace installs there goes before the
 # image's own copy, also for a program started without a login shell.
 # No updates in the background: a version changes when the Workspace starts,
-# never while an agent works.
+# never while an agent works. NEXUS_UPGRADE_TOOLS has Nexus install or upgrade
+# Claude Code and gh into ~/.local/bin at every start; a value set on the
+# Workspace goes before this one.
 ENV PATH=/home/vscode/.local/bin:$PATH \
     HOME=/home/vscode \
-    DISABLE_AUTOUPDATER=1
+    DISABLE_AUTOUPDATER=1 \
+    NEXUS_UPGRADE_TOOLS="claude gh"
 
 USER 1000:1000
 WORKDIR /home/vscode

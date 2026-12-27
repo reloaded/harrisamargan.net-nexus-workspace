@@ -15,11 +15,16 @@ Ubuntu Noble (the `devcontainers/base` image) with `git`, `gh`, `az`, `yq` (v4),
 **Only public tools go in.** Nothing private, no settings of any company, and
 no credentials: anyone can download it.
 
-## What a Workspace is meant to add when it starts
+## What a Workspace adds when it starts
 
-**Nexus does not do this yet.** Until it does, set the Workspace's plain variable
-`NEXUS_START_HOOK` to `curl -fsSL https://claude.ai/install.sh | bash`, which
-installs Claude Code once per storage and does not upgrade it.
+The image sets `NEXUS_UPGRADE_TOOLS="claude gh"`, so at every start Nexus
+installs or upgrades Claude Code and `gh` into `~/.local/bin`, before it mounts
+the key vaults and signs Git in. A start without internet, or with a failed
+download, goes on with what is there. To hold Claude Code at a version, or to
+switch the step off, set the same variable on the Workspace (`claude=2.1.358 gh`,
+or `off`): it goes before the image's. This needs a Nexus that has the step
+(the start's log shows `tool_installed`, `tool_upgraded` or `tool_current`); an
+older one ignores the variable, and Claude Code is then missing.
 
 | Tool | Where it comes from | How it gets newer |
 | --- | --- | --- |

@@ -40,6 +40,10 @@ echo "ok: HOME=/home/vscode, writable when it is an empty volume"
 run sh -c '! command -v claude' > /dev/null || fail "claude is in the image: a Workspace installs it"
 echo "ok: Claude Code is not in the image"
 
+tools="$(run sh -c 'echo "$NEXUS_UPGRADE_TOOLS"')"
+[[ "$tools" == "claude gh" ]] || fail "NEXUS_UPGRADE_TOOLS is '$tools', not 'claude gh'"
+echo "ok: NEXUS_UPGRADE_TOOLS=claude gh, so a Workspace installs Claude Code and gh when it starts"
+
 run sh -c '! command -v sudo' > /dev/null || fail "sudo is installed"
 if run sh -c 'ls /etc/sudoers.d/ 2> /dev/null | grep -q .'; then
   fail "/etc/sudoers.d is not empty"
