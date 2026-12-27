@@ -52,3 +52,8 @@ Push a `release/X.Y.Z` branch from `main`
 
 **Workflows here never use a self-hosted runner.** The repository is public, so
 a pull request from anyone would run on it.
+
+## License
+
+MIT, for the files in this repository ([LICENSE](LICENSE)). The tools in the image
+keep their own licenses.
