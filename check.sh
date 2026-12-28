@@ -91,4 +91,54 @@ installed="$(run bash -c '
   claude --version')" || fail "Claude Code or gh cannot be installed into ~/.local"
 echo "ok: installs into ~/.local without root: claude $installed"
 
+# A browser that starts is the only proof that its libraries are all there.
+# Playwright for Python brings its own Node.js, which the image does not have.
+# The page comes from a server in the same container, as an agent's site does.
+# Headed runs on a virtual display. Each run draws the page twice, since a
+# screenshot test needs two equal pictures. Chromium's own sandbox cannot
+# start at `restricted`; Playwright leaves it off unless told otherwise.
+# The `|| exit 1` after xvfb-run keeps bash as process 1. Without it bash is
+# replaced by its last command, and xvfb-run waits for ever as process 1: Xvfb
+# does not signal that it is ready to a parent with that id.
+browser="$(run bash -c '
+  set -euo pipefail
+  cd "$HOME"
+  python3 -m venv pw
+  { pw/bin/pip install -q playwright && pw/bin/playwright install chromium; } > /tmp/pw.log 2>&1 \
+    || { tail -n 20 /tmp/pw.log >&2; exit 1; }
+  mkdir site
+  echo "<meta charset=utf-8><h1>local site</h1><p>Кириллица 日本語 中文 ไทย 😀</p>" > site/index.html
+  python3 -m http.server 8080 --bind 127.0.0.1 --directory site > /dev/null 2>&1 &
+  curl -fs --retry 10 --retry-connrefused --retry-delay 1 -o /dev/null http://127.0.0.1:8080/ \
+    || { echo "the local site did not start" >&2; exit 1; }
+  cat > test.py <<"PY"
+import sys
+from playwright.sync_api import sync_playwright
+
+headless = sys.argv[1] == "headless"
+with sync_playwright() as p:
+    browser = p.chromium.launch(headless=headless)
+    pictures = []
+    for _ in range(2):
+        page = browser.new_page()
+        page.goto("http://127.0.0.1:8080/")
+        assert page.text_content("h1") == "local site"
+        pictures.append(page.screenshot())
+        page.close()
+    assert pictures[0] == pictures[1], "two screenshots of one page differ"
+    print(sys.argv[1], browser.version)
+    browser.close()
+PY
+  pw/bin/python test.py headless
+  timeout 60 xvfb-run -a pw/bin/python test.py headed || exit 1
+')" || fail "Playwright's Chromium does not run"
+echo "ok: Playwright's Chromium opens a local site: ${browser//$'\n'/, }"
+
+# A script without a font is drawn as empty boxes.
+for lang in ru ja zh-cn th; do
+  [[ -n "$(run fc-list ":lang=$lang" family)" ]] || fail "no font for $lang"
+done
+[[ "$(run fc-match emoji family)" == *Emoji* ]] || fail "no emoji font"
+echo "ok: fonts for Cyrillic, Japanese, Chinese, Thai and emoji"
+
 echo "PASS: $image"
