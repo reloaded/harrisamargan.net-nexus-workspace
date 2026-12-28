@@ -31,6 +31,28 @@ RUN apt-get update \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
+# What Playwright's Chromium needs of the system, which only root can install:
+# its libraries, a virtual display for headed runs (xvfb-run, xauth), and
+# fonts. The lists are Playwright's own for Ubuntu 24.04 (nativeDeps.ts,
+# "tools" and "chromium"), so pages look as they do after
+# `playwright install-deps chromium`. The browser is not here: a project's
+# Playwright downloads the version it needs into $HOME.
+# A change of fonts changes how pages are drawn, and so breaks tenants'
+# screenshot tests: say so in the release.
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        xvfb xauth \
+        fonts-freefont-ttf fonts-ipafont-gothic fonts-liberation \
+        fonts-noto-color-emoji fonts-tlwg-loma-otf fonts-unifont \
+        fonts-wqy-zenhei xfonts-cyrillic xfonts-scalable \
+        libfontconfig1 libfreetype6 \
+        libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
+        libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 \
+        libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 \
+        libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
 # Azure CLI and yq (mikefarah's v4), pinned: mounting an Azure Key Vault at
 # the start of a Workspace needs both, and Nexus flags an image without them.
 # az comes from Microsoft's apt repository, which has it for both
